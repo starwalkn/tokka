@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -245,19 +246,24 @@ func TestRateLimitStop(t *testing.T) {
 		assert.NotPanics(t, func() { _ = rl.Stop() })
 	})
 
-	t.Run("stops the cleanup goroutine", func(t *testing.T) {
-		rl := New(map[string]interface{}{"window": "1s", "limit": 1})
-		require.NoError(t, rl.Start())
+	t.Run("runs cleanup periodically until stopped", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			rl := New(map[string]interface{}{"window": "1s", "limit": 1})
+			assert.True(t, rl.Allow("stale-client"))
+			require.NoError(t, rl.Start())
+			defer func() {
+				require.NoError(t, rl.Stop())
+				synctest.Wait()
+			}()
+			synctest.Wait()
 
-		require.NoError(t, rl.Stop())
+			time.Sleep(cleanupEvery - time.Second)
+			assert.True(t, rl.Allow("recent-client"))
+			time.Sleep(time.Second)
+			synctest.Wait()
 
-		assert.Eventually(t, func() bool {
-			select {
-			case <-rl.stopCh:
-				return true
-			default:
-				return false
-			}
-		}, time.Second, 10*time.Millisecond)
+			assert.NotContains(t, rl.buckets, "stale-client")
+			assert.Contains(t, rl.buckets, "recent-client")
+		})
 	})
 }
