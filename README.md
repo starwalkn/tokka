@@ -141,7 +141,7 @@ docker run \
 
 ### From source
 
-Building this version requires Go 1.26.11, `CGO_ENABLED=1`, and a C toolchain, because plugins are Go shared
+Building this version requires Go 1.26.12, `CGO_ENABLED=1`, and a C toolchain, because plugins are Go shared
 objects (`-buildmode=plugin`).
 
 ```bash

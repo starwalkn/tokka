@@ -1,5 +1,5 @@
 # Stage 1: Build Go aastro binary
-FROM golang:1.26.11-bookworm AS builder
+FROM golang:1.26.12-bookworm AS builder
 
 WORKDIR /app
 
