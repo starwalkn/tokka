@@ -7,6 +7,21 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- Added a Docker Compose demo with two upstreams. It shows a merged `200 OK` response and a `206 Partial Content` response with `X-Partial-Errors` after one upstream is stopped.
+
+### Changed
+
+- Updated the build to Go 1.26.12 for source builds, CI, and Docker images. Rebuild custom plugins and middlewares for this release using the matching toolchain and dependencies.
+- Updated OpenTelemetry to 1.48.0, its Prometheus exporter to 0.70.0, and the JWT and JWK dependencies.
+
+### Fixed
+
+- Corrected the README’s merge configuration and partial-response example. Integration tests now verify that merged `200` and `206` responses expose their fields at the top level.
+
 ## [0.12.0] - 2026-11-29
 
 ### Added
