@@ -168,7 +168,7 @@ func TestFromConfig_ResponseDerivation(t *testing.T) {
 		assert.Equal(t, schemaProblemDetails, responses["502"].Content["application/problem+json"].Schema.Ref)
 	})
 
-	t.Run("206 appears only for best-effort multi-upstream flows", func(t *testing.T) {
+	t.Run("only best-effort fan-out documents Result-Partial on 200", func(t *testing.T) {
 		tests := []struct {
 			name          string
 			bestEffort    bool
@@ -189,22 +189,17 @@ func TestFromConfig_ResponseDerivation(t *testing.T) {
 
 				doc, _ := generate(t, configWith(false, mergeFlow("/a", tt.bestEffort, "", ups...)), Options{})
 
-				if tt.want {
-					assert.Contains(t, doc.Paths["/a"].Get.Responses, "206")
-				} else {
-					assert.NotContains(t, doc.Paths["/a"].Get.Responses, "206")
+				responses := doc.Paths["/a"].Get.Responses
+				assert.NotContains(t, responses, "206")
+				partial, hasPartial := responses["200"].Headers["Result-Partial"]
+				assert.Equal(t, tt.want, hasPartial)
+				if hasPartial {
+					assert.Equal(t, &Schema{Type: "string", Enum: []string{"?1"}}, partial.Schema)
+					assert.Nil(t, responses["200"].Content["application/json"].Schema)
 				}
+				assert.NotContains(t, responses["200"].Headers, "X-Partial-Errors")
 			})
 		}
-	})
-
-	t.Run("documents X-Partial-Errors only on the 206 response", func(t *testing.T) {
-		doc, _ := generate(t, configWith(false, mergeFlow("/a", true, "", minimalUpstream("u1"), minimalUpstream("u2"))), Options{})
-
-		responses := doc.Paths["/a"].Get.Responses
-		assert.Contains(t, responses["206"].Headers, "X-Partial-Errors")
-		assert.Nil(t, responses["206"].Content["application/json"].Schema)
-		assert.NotContains(t, responses["200"].Headers, "X-Partial-Errors")
 	})
 
 	t.Run("409 appears only under on_conflict: error", func(t *testing.T) {

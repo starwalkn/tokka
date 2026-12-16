@@ -16,7 +16,7 @@ func TestRouter_ServeHTTP_SuccessfulFlow(t *testing.T) {
 	t.Run("returns the aggregated array as the body, unwrapped", func(t *testing.T) {
 		d := &mockScatter{
 			results: []upstreamResponse{
-				{status: http.StatusOK, body: []byte(`"A"`), err: nil},
+				{status: http.StatusOK, body: []byte(`"A"`), headers: http.Header{"Result-Partial": {"?1"}}},
 				{status: http.StatusOK, body: []byte(`"B"`), err: nil},
 			},
 		}
@@ -40,16 +40,16 @@ func TestRouter_ServeHTTP_SuccessfulFlow(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 		assert.Contains(t, res.Header.Get("Content-Type"), "application/json")
-		assert.Empty(t, res.Header.Values("X-Partial-Errors"))
+		assert.Empty(t, res.Header.Values("Result-Partial"))
 		jsonEqual(t, `["A","B"]`, body)
 	})
 }
 
 func TestRouter_ServeHTTP_PartialResponse(t *testing.T) {
-	t.Run("returns 206, the successful data unwrapped, and failures on X-Partial-Errors", func(t *testing.T) {
+	t.Run("returns 200 with unwrapped data and a partial result marker", func(t *testing.T) {
 		d := &mockScatter{
 			results: []upstreamResponse{
-				{status: http.StatusOK, body: []byte(`"A"`), err: nil},
+				{status: http.StatusOK, body: []byte(`"A"`), headers: http.Header{"X-Partial-Errors": {"upstream detail"}}},
 				{status: http.StatusInternalServerError, body: nil, err: &upstreamError{
 					kind: upstreamTimeout,
 					err:  errors.New("upstream timeout"),
@@ -74,8 +74,10 @@ func TestRouter_ServeHTTP_PartialResponse(t *testing.T) {
 		defer res.Body.Close()
 		body, _ := io.ReadAll(res.Body)
 
-		assert.Equal(t, http.StatusPartialContent, res.StatusCode)
-		assert.ElementsMatch(t, []string{ClientErrUpstreamUnavailable.String()}, res.Header.Values("X-Partial-Errors"))
+		assert.Equal(t, http.StatusOK, res.StatusCode)
+		assert.Equal(t, []string{"?1"}, res.Header.Values("Result-Partial"))
+		assert.Equal(t, "no-store", res.Header.Get("Cache-Control"))
+		assert.Empty(t, res.Header.Values("X-Partial-Errors"))
 		jsonEqual(t, `["A"]`, body)
 	})
 }

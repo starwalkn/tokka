@@ -11,6 +11,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Response compatibility:** Best-effort fan-out now returns `200 OK` with `Result-Partial: ?1` on partial success. Update clients that check for `206` or read `X-Partial-Errors`. The response body keeps its existing shape, and error codes are recorded in logs and traces.
 - **Configuration compatibility:** `forward_headers` rejects explicitly named hop-by-hop headers, regardless of case. The error identifies the upstream and header. Remove entries such as `Upgrade`, `TE`, or `Transfer-Encoding` before upgrading. Wildcards and prefix patterns remain valid and use the same runtime filter.
 
 ### Fixed

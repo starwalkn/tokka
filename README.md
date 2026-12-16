@@ -85,15 +85,15 @@ $ curl -s localhost:7805/api/v1/customers/42
 }
 ```
 
-If `orders` is down and `best_effort` is on, the client gets `206 Partial Content` with the
-`X-Partial-Errors` header. The body keeps the same shape as the `200 OK` response, with the
-fields from successful upstreams:
+If `orders` is down and `best_effort` is on, the client gets `200 OK` with `Result-Partial: ?1`.
+The body keeps the same shape and contains the fields from successful upstreams.
 
 ```bash
-HTTP/1.1 206 Partial Content
+HTTP/1.1 200 OK
 X-Request-ID: 018f4a2b-7c3d-7e4f-a5b6-c7d8e9f0a1b2
 X-Request-Fingerprint: 3f9a1c2b7e4d5061
-X-Partial-Errors: UPSTREAM_UNAVAILABLE
+Result-Partial: ?1
+Cache-Control: no-store
 Content-Type: application/json; charset=utf-8
 
 {
@@ -124,8 +124,7 @@ curl -i http://127.0.0.1:7805/api/customer
 docker compose down
 ```
 
-The first request returns `200 OK` with both upstreams' fields. The second returns
-`206 Partial Content` with the remaining fields and an `X-Partial-Errors` header.
+Both requests return `200 OK`. The second contains the remaining fields and `Result-Partial: ?1`.
 
 ### Docker
 
@@ -167,7 +166,7 @@ aastro -T -c aastro.yaml    # same, plus dump the effective config (defaults app
 **Routing & aggregation**
 - Parallel fan-out to the upstreams configured for a route
 - `merge`, `array`, and `namespace` aggregation strategies with configurable conflict policy
-- Best-effort mode: `206 Partial Content` instead of an all-or-nothing failure
+- Best-effort mode returns the available data with `200 OK` and `Result-Partial: ?1`
 - Streaming flows for SSE, chunked, and long-lived streaming responses
 - Path parameter extraction and forwarding; header and query allow-lists
 
@@ -212,8 +211,8 @@ can consume - or turns someone else's spec into a starting config.
 
 ```bash
 # Generate an OpenAPI 3.1 document from the gateway configuration.
-# Statuses are derived from the actual config: 206 only for best-effort fan-out,
-# 429 only when the rate limiter is on, 401 only behind the auth middleware.
+# Documents Result-Partial for best-effort fan-out, 429 when the rate limiter is on,
+# and 401 for flows behind the auth middleware.
 aastroctl openapi export -c aastro.yaml -o openapi.yaml
 
 # Round-trippable export: embeds x-aastro snapshots (never secrets).

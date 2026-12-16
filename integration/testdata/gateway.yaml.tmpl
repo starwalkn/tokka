@@ -102,7 +102,7 @@ gateway:
               # case-insensitive matching against response headers.
               header_blacklist: [ "X-Secret", "x-lower-secret" ]
 
-      # Multi-upstream, merge, best_effort: one failing upstream -> 206.
+      # Multi-upstream best-effort merge returns 200 with Result-Partial: ?1 on partial success.
       - path: /merge/{id}
         method: GET
         aggregation:

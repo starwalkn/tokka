@@ -54,14 +54,9 @@ type Router struct {
 //  7. Response writing - status, headers, and body sent to the client.
 //
 // A single-upstream flow forwards the upstream's own status/body verbatim on
-// success or on a client error/redirect. A multi-upstream flow's success or
-// partial-success (206, bestEffort) body is the aggregated data itself, with
-// no gateway-added wrapper - a client never has to unwrap a response to get
-// at the payload. Only a response with no data at all (a hard failure with
-// nothing to aggregate, a rejected request that never reached an upstream)
-// is a body, and that body is an RFC 9457 Problem Details document
-// (application/problem+json), not a bespoke shape. Status codes: 200 on full
-// success, 206 on partial, 502/500 on failure.
+// success or on a client error/redirect. Full and partial aggregation results
+// return 200 with the aggregated data as the response body. Result-Partial
+// marks partial results. Gateway failures use RFC 9457 Problem Details.
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.metrics.IncRequestsInFlight()
 	defer r.metrics.DecRequestsInFlight()
@@ -326,7 +321,7 @@ func (r *Router) buildProxyResponse(ctx context.Context, resp upstreamResponse, 
 	}
 
 	clientErr := mapUpstreamError(resp.err)
-	status := r.statusFromErrors([]ClientError{clientErr}, false)
+	status := r.statusFromErrors([]ClientError{clientErr})
 
 	log.Warn("upstream error, returning a problem details response",
 		zap.String("upstream_error", resp.err.Unwrap().Error()),
@@ -359,6 +354,8 @@ func (r *Router) buildResponse(ctx context.Context, upstreamResponses []upstream
 
 	headers.Set("X-Request-ID", requestID)
 	headers.Set("X-Request-Fingerprint", fingerprint)
+	headers.Del("X-Partial-Errors")
+	headers.Del("Result-Partial")
 
 	log.Debug("aggregation finished",
 		zap.String("strategy", f.aggregation.strategy.String()),
@@ -366,6 +363,24 @@ func (r *Router) buildResponse(ctx context.Context, upstreamResponses []upstream
 		zap.Int("errors", len(aggregated.errors)),
 		zap.Bool("partial", aggregated.partial),
 	)
+
+	if aggregated.partial {
+		// RFC 9651 §3.3.6 defines ?1 as the Structured Field Boolean true.
+		// RFC 6648 §3 recommends names without X- for new fields.
+		headers.Set("Result-Partial", "?1")
+		// RFC 9111 §5.2.2.5 prevents caches from storing transient partial results.
+		headers.Add("Cache-Control", "no-store")
+
+		errorCodes := make([]string, len(aggregated.errors))
+		for i, e := range aggregated.errors {
+			errorCodes[i] = e.String()
+		}
+
+		log.Warn("partial aggregation result", zap.Strings("error_codes", errorCodes))
+		trace.SpanFromContext(ctx).AddEvent("partial aggregation result", trace.WithAttributes(
+			attribute.StringSlice("aastro.aggregation.error_codes", errorCodes),
+		))
+	}
 
 	status := r.resolveStatus(aggregated)
 	body := r.buildResponseBody(headers, aggregated, status)
@@ -382,11 +397,7 @@ func (r *Router) buildResponse(ctx context.Context, upstreamResponses []upstream
 // buildResponseBody sets the outgoing Content-Type on headers and returns
 // the body. A full failure (no upstream produced anything) is reported as
 // an RFC 9457 Problem Details document; a full or partial success returns
-// the aggregated data verbatim, with the same shape either way - which
-// upstreams failed on a partial success goes on the X-Partial-Errors
-// header (one value per failure) instead of a body field, so a client never
-// has to branch on response shape depending on whether every upstream
-// happened to succeed.
+// the aggregated data with the same shape either way.
 func (r *Router) buildResponseBody(headers http.Header, aggregated aggregatedResponse, status int) []byte {
 	// RFC 9110
 	if status == http.StatusNoContent || status == http.StatusNotModified {
@@ -399,12 +410,6 @@ func (r *Router) buildResponseBody(headers http.Header, aggregated aggregatedRes
 	}
 
 	headers.Set("Content-Type", "application/json; charset=utf-8")
-
-	if aggregated.partial {
-		for _, e := range aggregated.errors {
-			headers.Add("X-Partial-Errors", e.String())
-		}
-	}
 
 	return aggregated.data
 }
@@ -435,23 +440,19 @@ func (r *Router) copyResponse(w http.ResponseWriter, resp *http.Response) {
 
 func (r *Router) resolveStatus(agg aggregatedResponse) int {
 	if agg.partial {
-		return http.StatusPartialContent
+		// RFC 9110 §15.3.7 reserves 206 for successful range requests.
+		return http.StatusOK
 	}
 
 	if agg.status != 0 {
 		return agg.status
 	}
 
-	return r.statusFromErrors(agg.errors, false)
+	return r.statusFromErrors(agg.errors)
 }
 
 // statusFromErrors maps aggregation errors to the most appropriate HTTP status code.
-// partial takes precedence: even with errors, 206 signals a partial success.
-func (r *Router) statusFromErrors(errors []ClientError, partial bool) int {
-	if partial {
-		return http.StatusPartialContent
-	}
-
+func (r *Router) statusFromErrors(errors []ClientError) int {
 	if len(errors) == 0 {
 		return http.StatusOK
 	}

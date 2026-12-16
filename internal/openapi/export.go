@@ -392,11 +392,8 @@ func hasRequestBody(method string) bool {
 }
 
 // aggregateResponses is used for a flow with more than one upstream. Success
-// and partial success (206, bestEffort) return the aggregated data itself -
-// its shape depends on the flow's upstreams and aggregation strategy, so,
-// like proxyResponses's 200, it is undocumented content rather than a
-// schema ref. Only a response with no data at all (every upstream failed)
-// uses the Problem Details schema.
+// and best-effort partial success both return 200. The JSON shape depends on
+// the upstreams and aggregation strategy, so it has no schema ref.
 func aggregateResponses(f aastro.FlowConfig, rateLimited bool) map[string]*Response {
 	rs := map[string]*Response{
 		"200": {
@@ -411,11 +408,12 @@ func aggregateResponses(f aastro.FlowConfig, rateLimited bool) map[string]*Respo
 
 	if f.Aggregation != nil {
 		if f.Aggregation.BestEffort && len(f.Upstreams) > 1 {
-			rs["206"] = &Response{
-				Description: "Partial success: some upstreams failed (best-effort aggregation). The body is the data from the " +
-					"upstreams that succeeded, in the same shape as 200; `X-Partial-Errors` carries one value per failure.",
-				Headers: partialHeaders(),
-				Content: map[string]MediaType{"application/json": {}},
+			success := rs["200"]
+			success.Description += " When some upstreams fail, the body uses the same format with data from the " +
+				"successful upstreams and `Result-Partial: ?1` marks the partial result."
+			success.Headers["Result-Partial"] = &Header{
+				Description: "Present only on partial success. `?1` is the RFC 9651 wire encoding of Boolean true.",
+				Schema:      &Schema{Type: "string", Enum: []string{"?1"}},
 			}
 		}
 
@@ -507,19 +505,6 @@ func stdHeaders() map[string]*Header {
 			Schema:      &Schema{Type: "string"},
 		},
 	}
-}
-
-// partialHeaders is stdHeaders plus X-Partial-Errors, which only a 206
-// response carries.
-func partialHeaders() map[string]*Header {
-	h := stdHeaders()
-
-	h["X-Partial-Errors"] = &Header{
-		Description: "One value per failed upstream (a ClientError code, see the ClientError schema). Repeated when more than one upstream failed.",
-		Schema:      &Schema{Type: "string"},
-	}
-
-	return h
 }
 
 func problemSchemas() map[string]*Schema {

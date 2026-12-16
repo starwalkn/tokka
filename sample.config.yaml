@@ -95,8 +95,8 @@ gateway:
     flows:
       # ── Example 1: merge aggregation across two upstreams ────────────────
       # Combines responses from `users` and `orders` services into a single
-      # JSON object. Returns 206 Partial Content if one fails and best_effort
-      # is enabled.
+      # JSON object. With best_effort enabled, partial success returns
+      # 200 OK with Result-Partial: ?1.
 
       - path: /api/v1/customers/{customer_id}
         method: GET
