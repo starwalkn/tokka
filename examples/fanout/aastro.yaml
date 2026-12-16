@@ -1,0 +1,26 @@
+schema: v1
+
+gateway:
+  server:
+    port: 7805
+  admin:
+    port: 7806
+    bind_addr: 0.0.0.0
+  routing:
+    flows:
+      - path: /api/customer
+        method: GET
+        aggregation:
+          strategy: merge
+          best_effort: true
+          on_conflict:
+            policy: overwrite
+        upstreams:
+          - name: profile
+            hosts: http://profile:8080
+            path: /response.json
+            timeout: 1s
+          - name: orders
+            hosts: http://orders:8080
+            path: /response.json
+            timeout: 1s

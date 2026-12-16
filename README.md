@@ -46,6 +46,8 @@ gateway:
         aggregation:
           strategy: merge     # merge | array | namespace
           best_effort: true   # answer with partial data instead of failing
+          on_conflict:
+            policy: overwrite
 
         upstreams:
           - name: users
@@ -84,7 +86,8 @@ $ curl -s localhost:7805/api/v1/customers/42
 ```
 
 If `orders` is down and `best_effort` is on, the client gets `206 Partial Content` with the
-`X-Partial-Errors` header:
+`X-Partial-Errors` header. The body keeps the same shape as the `200 OK` response, with the
+fields from successful upstreams:
 
 ```bash
 HTTP/1.1 206 Partial Content
@@ -94,10 +97,8 @@ X-Partial-Errors: UPSTREAM_UNAVAILABLE
 Content-Type: application/json; charset=utf-8
 
 {
-  "data": {
-    "id": "42",
-    "email": "ada@example.com"
-  }
+  "id": "42",
+  "email": "ada@example.com"
 }
 ```
 
@@ -106,6 +107,25 @@ Every configuration option, with comments, lives in [`sample.config.yaml`](sampl
 ---
 
 ## Quick start
+
+### Try fan-out with Docker Compose
+
+Run Aastro and two stub upstreams from the [fan-out example](examples/fanout):
+
+```bash
+cd examples/fanout
+
+docker compose up -d --wait
+curl -i --retry 5 --retry-connrefused http://127.0.0.1:7805/api/customer
+
+docker compose stop orders
+curl -i http://127.0.0.1:7805/api/customer
+
+docker compose down
+```
+
+The first request returns `200 OK` with both upstreams' fields. The second returns
+`206 Partial Content` with the remaining fields and an `X-Partial-Errors` header.
 
 ### Docker
 
@@ -121,7 +141,7 @@ docker run \
 
 ### From source
 
-Building the gateway requires `CGO_ENABLED=1` and a C toolchain, because plugins are Go shared
+Building this version requires Go 1.26.11, `CGO_ENABLED=1`, and a C toolchain, because plugins are Go shared
 objects (`-buildmode=plugin`).
 
 ```bash
@@ -145,7 +165,7 @@ aastro -T -c aastro.yaml    # same, plus dump the effective config (defaults app
 ## Features
 
 **Routing & aggregation**
-- Parallel fan-out to any number of upstreams, bounded by `parallel_upstreams`
+- Parallel fan-out to the upstreams configured for a route
 - `merge`, `array`, and `namespace` aggregation strategies with configurable conflict policy
 - Best-effort mode: `206 Partial Content` instead of an all-or-nothing failure
 - Streaming flows for SSE, chunked, and long-lived streaming responses

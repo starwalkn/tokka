@@ -14,15 +14,20 @@ func TestMerge(t *testing.T) {
 		{
 			name: "all upstreams answer: fields from each are merged",
 			path: "/merge/1",
-			want: expect{status: http.StatusOK, json: j{"name": "Alice Novak", "posts": "142", "theme": "dark"}},
+			want: expect{
+				status: http.StatusOK,
+				json:   j{"name": "Alice Novak", "posts": "142", "theme": "dark"},
+				noJSON: []string{"data"},
+			},
 		},
 		{
-			name: "one upstream fails: 206 with the others' fields", path: "/merge/1?stats_status=500",
+			name: "one upstream fails: 206 with the others' fields at the same top-level paths",
+			path: "/merge/1?stats_status=500",
 			want: expect{
 				status: http.StatusPartialContent,
 				header: h{"X-Partial-Errors": "UPSTREAM_ERROR"},
 				json:   j{"name": "Alice Novak", "theme": "dark"},
-				noJSON: []string{"posts"},
+				noJSON: []string{"posts", "data"},
 			},
 		},
 	})
