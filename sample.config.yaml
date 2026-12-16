@@ -157,6 +157,8 @@ gateway:
             method: GET
             timeout: 3s
 
+            # Explicit hop-by-hop names such as Upgrade cause a configuration error.
+            # Wildcards skip hop-by-hop headers, including fields listed in Connection.
             forward_headers: [ "Authorization", "X-Tenant-Id", "X-Request-Id" ]
             forward_queries: [ "expand", "fields" ]
             forward_params: [ "customer_id" ]

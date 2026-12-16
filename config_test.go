@@ -75,6 +75,29 @@ func TestValidateConfig_AggregationRequirement(t *testing.T) {
 
 // The gateway never speaks cleartext HTTP/2 (h2c) - http2: on only makes
 // sense where there's TLS to negotiate it over.
+func TestValidateConfig_FlowConstraints(t *testing.T) {
+	cfg := minimalValidConfig(FlowConfig{
+		Path:      "/a",
+		Method:    http.MethodGet,
+		Upstreams: []UpstreamConfig{newTestUpstreamConfig("7001"), newTestUpstreamConfig("7002")},
+	})
+	f := &cfg.Gateway.Routing.Flows[0]
+
+	f.Streaming = true
+	require.ErrorContains(t, ValidateConfig(&cfg), "streaming flow must have only one upstream")
+	f.Streaming = false
+
+	f.Aggregation = &AggregationConfig{Strategy: "unknown"}
+	require.ErrorContains(t, ValidateConfig(&cfg), "aggregation.strategy")
+
+	f.Aggregation.Strategy = strategyMerge.String()
+	f.Aggregation.OnConflict = &OnConflictConfig{Policy: "unknown"}
+	require.ErrorContains(t, ValidateConfig(&cfg), "aggregation.on_conflict.policy")
+
+	f.Aggregation.OnConflict.Policy = conflictPolicyPrefer.String()
+	require.ErrorContains(t, ValidateConfig(&cfg), "aggregation.on_conflict.prefer_upstream")
+}
+
 func TestValidateConfig_HTTP2(t *testing.T) {
 	t.Run("rejects server http2: on without server TLS enabled", func(t *testing.T) {
 		cfg := minimalValidConfig(FlowConfig{
@@ -140,6 +163,27 @@ func TestValidateConfig_HTTP2(t *testing.T) {
 
 		assert.NoError(t, ValidateConfig(&cfg))
 	})
+}
+
+func TestValidateConfig_ForwardHeaders(t *testing.T) {
+	upstream := newTestUpstreamConfig("7001")
+
+	cfg := minimalValidConfig(FlowConfig{
+		Path:      "/a",
+		Method:    http.MethodGet,
+		Upstreams: []UpstreamConfig{upstream},
+	})
+
+	configured := &cfg.Gateway.Routing.Flows[0].Upstreams[0]
+
+	for _, name := range []string{"Upgrade", "transfer-encoding", "TE"} {
+		configured.ForwardHeaders = []string{"*", name}
+		require.ErrorContains(t, ValidateConfig(&cfg),
+			`upstream "test_service_7001": forward_headers cannot explicitly include hop-by-hop header "`+name+`"`)
+	}
+
+	configured.ForwardHeaders = []string{"Authorization", "Content-Length", "Transfer-*", "*"}
+	require.NoError(t, ValidateConfig(&cfg))
 }
 
 func TestValidateConfig_RequestBody(t *testing.T) {

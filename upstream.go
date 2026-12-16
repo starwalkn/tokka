@@ -347,14 +347,12 @@ func (u *httpUpstream) readBody(ctx context.Context, body io.ReadCloser, log *za
 }
 
 func (u *httpUpstream) filterHeaders(headers http.Header) http.Header {
-	if len(u.cfg.policy.headerBlacklist) == 0 {
-		return headers.Clone()
-	}
+	filtered := headers.Clone()
+	stripHopByHopHeaders(filtered)
 
-	filtered := make(http.Header, len(headers))
-	for header, values := range headers {
-		if _, blocked := u.cfg.policy.headerBlacklist[header]; !blocked {
-			filtered[header] = values
+	for header := range filtered {
+		if _, blocked := u.cfg.policy.headerBlacklist[http.CanonicalHeaderKey(header)]; blocked {
+			delete(filtered, header)
 		}
 	}
 
@@ -519,23 +517,31 @@ func (u *httpUpstream) resolveQueries(target, original *http.Request) {
 }
 
 func (u *httpUpstream) resolveHeaders(target, original *http.Request, log *zap.Logger) {
+	headers := original.Header.Clone()
+	stripHopByHopHeaders(headers)
+
 	for _, pattern := range u.cfg.forwardHeaders {
 		if pattern == "*" {
-			target.Header = original.Header.Clone()
+			if headers != nil {
+				target.Header = headers
+			}
+
 			break
 		}
 
 		if strings.HasSuffix(pattern, "*") {
-			u.forwardHeadersByPrefix(target, original.Header, strings.TrimSuffix(pattern, "*"))
+			u.forwardHeadersByPrefix(target, headers, strings.TrimSuffix(pattern, "*"))
 			continue
 		}
 
-		if v := original.Header.Get(pattern); v != "" {
+		if v := headers.Get(pattern); v != "" {
 			target.Header.Add(pattern, v)
 		}
 	}
 
-	target.Header.Set("Content-Type", original.Header.Get("Content-Type"))
+	if _, ok := headers["Content-Type"]; ok {
+		target.Header.Set("Content-Type", headers.Get("Content-Type"))
+	}
 
 	clientIP := clientIPFromContext(original.Context())
 	if clientIP == "" {
@@ -559,7 +565,7 @@ func (u *httpUpstream) resolveHeaders(target, original *http.Request, log *zap.L
 	if !u.isTrustedProxy(parsedClientIP) {
 		u.setUntrustedForwardingHeaders(original, target, clientIP, proto, port)
 	} else {
-		u.appendTrustedForwardingHeaders(original, target, clientIP, proto, port)
+		u.appendTrustedForwardingHeaders(headers, target, u.effectiveHost(original), clientIP, proto, port)
 	}
 }
 
@@ -583,32 +589,31 @@ func (u *httpUpstream) setUntrustedForwardingHeaders(original, target *http.Requ
 	target.Header.Set("Forwarded", fmt.Sprintf("for=%s; proto=%s; host=%s", clientIP, proto, host))
 }
 
-func (u *httpUpstream) appendTrustedForwardingHeaders(original, target *http.Request, clientIP, proto, port string) {
-	if xff := original.Header.Get("X-Forwarded-For"); xff != "" {
+func (u *httpUpstream) appendTrustedForwardingHeaders(headers http.Header, target *http.Request, host, clientIP, proto, port string) {
+	if xff := headers.Get("X-Forwarded-For"); xff != "" {
 		target.Header.Set("X-Forwarded-For", xff+", "+clientIP)
 	} else {
 		target.Header.Set("X-Forwarded-For", clientIP)
 	}
 
-	if p := original.Header.Get("X-Forwarded-Proto"); p == "http" || p == "https" {
+	if p := headers.Get("X-Forwarded-Proto"); p == "http" || p == "https" {
 		proto = p
 	}
 	target.Header.Set("X-Forwarded-Proto", proto)
 
-	host := u.effectiveHost(original)
-	if h := original.Header.Get("X-Forwarded-Host"); h != "" {
+	if h := headers.Get("X-Forwarded-Host"); h != "" {
 		host = h
 	}
 	target.Header.Set("X-Forwarded-Host", host)
 
-	if p := original.Header.Get("X-Forwarded-Port"); isValidPort(p) {
+	if p := headers.Get("X-Forwarded-Port"); isValidPort(p) {
 		target.Header.Set("X-Forwarded-Port", p)
 	} else {
 		target.Header.Set("X-Forwarded-Port", port)
 	}
 
 	hop := fmt.Sprintf("for=%s; proto=%s; host=%s", clientIP, proto, host)
-	if fwd := original.Header.Get("Forwarded"); fwd != "" {
+	if fwd := headers.Get("Forwarded"); fwd != "" {
 		target.Header.Set("Forwarded", fwd+", "+hop)
 	} else {
 		target.Header.Set("Forwarded", hop)
@@ -676,7 +681,6 @@ func (u *httpUpstream) proxy(ctx context.Context, w http.ResponseWriter, origina
 	}
 
 	req.ContentLength = original.ContentLength
-	req.TransferEncoding = original.TransferEncoding
 
 	u.resolveQueries(req, original)
 	u.resolveHeaders(req, original, u.log)
@@ -705,16 +709,14 @@ func (u *httpUpstream) proxy(ctx context.Context, w http.ResponseWriter, origina
 		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
 	}
 
+	stripHopByHopHeaders(resp.Header)
 	for k, vv := range resp.Header {
-		if _, skip := hopByHopHeaders[k]; skip {
-			continue
-		}
-
 		for _, v := range vv {
 			w.Header().Add(k, v)
 		}
 	}
 
+	// Let net/http frame the streamed response without relying on the upstream length.
 	w.Header().Del("Content-Length")
 	w.WriteHeader(resp.StatusCode)
 

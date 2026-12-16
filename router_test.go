@@ -187,13 +187,14 @@ func TestRouter_ServeHTTP_SingleUpstream(t *testing.T) {
 					status: http.StatusOK,
 					body:   []byte("ok"),
 					headers: http.Header{
-						"Connection":         {"keep-alive"},
+						"Connection":         {"keep-alive, x-Local"},
 						"Te":                 {"trailers"},
 						"Trailer":            {"X-Trailer"},
 						"Keep-Alive":         {"timeout=5"},
 						"Proxy-Authenticate": {"Basic"},
 						"Upgrade":            {"h2c"},
 						"X-Custom":           {"kept"},
+						"X-Local":            {"connection-only"},
 					},
 				},
 			},
@@ -212,7 +213,7 @@ func TestRouter_ServeHTTP_SingleUpstream(t *testing.T) {
 		res := rec.Result()
 		defer res.Body.Close()
 
-		for _, h := range []string{"Connection", "Te", "Trailer", "Keep-Alive", "Proxy-Authenticate", "Upgrade"} {
+		for _, h := range []string{"Connection", "Te", "Trailer", "Keep-Alive", "Proxy-Authenticate", "Upgrade", "X-Local"} {
 			assert.Emptyf(t, res.Header.Get(h), "hop-by-hop header %q must not reach the client", h)
 		}
 		assert.Equal(t, "kept", res.Header.Get("X-Custom"))

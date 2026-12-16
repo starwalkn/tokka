@@ -42,47 +42,27 @@ type aggregation struct {
 	preferredUpstream int            // Preferred upstream used only for 'prefer' conflict policy.
 }
 
-type aggregationStrategy uint8
+type aggregationStrategy string
 
 const (
-	strategyMerge aggregationStrategy = iota
-	strategyArray
-	strategyNamespace
+	strategyMerge     aggregationStrategy = "merge"
+	strategyArray     aggregationStrategy = "array"
+	strategyNamespace aggregationStrategy = "namespace"
 )
 
 func (s aggregationStrategy) String() string {
-	switch s {
-	case strategyArray:
-		return "array"
-	case strategyMerge:
-		return "merge"
-	case strategyNamespace:
-		return "namespace"
-	default:
-		return "unknown"
-	}
+	return string(s)
 }
 
-type conflictPolicy uint8
+type conflictPolicy string
 
 const (
-	conflictPolicyOverwrite conflictPolicy = iota
-	conflictPolicyError
-	conflictPolicyFirst
-	conflictPolicyPrefer
+	conflictPolicyOverwrite conflictPolicy = "overwrite"
+	conflictPolicyError     conflictPolicy = "error"
+	conflictPolicyFirst     conflictPolicy = "first"
+	conflictPolicyPrefer    conflictPolicy = "prefer"
 )
 
 func (c conflictPolicy) String() string {
-	switch c {
-	case conflictPolicyOverwrite:
-		return "overwrite"
-	case conflictPolicyError:
-		return "error"
-	case conflictPolicyFirst:
-		return "first"
-	case conflictPolicyPrefer:
-		return "prefer"
-	default:
-		return "unknown"
-	}
+	return string(c)
 }

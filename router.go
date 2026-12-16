@@ -3,13 +3,10 @@ package aastro
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -29,40 +26,6 @@ import (
 	"github.com/capricont/aastro/internal/tracing"
 	"github.com/capricont/aastro/sdk"
 )
-
-// Keys must be net/textproto's canonical form (net/http always stores and
-// iterates response headers that way) - "TE" is the one entry here that
-// doesn't look canonical at a glance: textproto.CanonicalMIMEHeaderKey("TE")
-// is "Te" (no hyphen to separate words, so only the first letter is upper-cased),
-// not "TE". Written any other way, this lookup silently never
-// matches and the header leaks to the client.
-var hopByHopHeaders = map[string]struct{}{
-	"Content-Length":      {},
-	"Transfer-Encoding":   {},
-	"Connection":          {},
-	"Trailer":             {},
-	"Keep-Alive":          {},
-	"Proxy-Authenticate":  {},
-	"Proxy-Authorization": {},
-	"Te":                  {},
-	"Upgrade":             {},
-}
-
-var fingerprintIgnoredHeaders = map[string]struct{}{
-	"User-Agent":        {},
-	"Cookie":            {},
-	"Authorization":     {},
-	"X-Request-Id":      {},
-	"X-Forwarded-For":   {},
-	"X-Forwarded-Proto": {},
-	"X-Forwarded-Host":  {},
-	"X-Forwarded-Port":  {},
-	"X-Real-Ip":         {},
-	"Forwarded":         {},
-	"Host":              {},
-	"Accept-Encoding":   {},
-	"Accept-Language":   {},
-}
 
 type Router struct {
 	chiRouter  *chi.Mux
@@ -447,8 +410,14 @@ func (r *Router) buildResponseBody(headers http.Header, aggregated aggregatedRes
 }
 
 func (r *Router) copyResponse(w http.ResponseWriter, resp *http.Response) {
+	options := connectionOptions(resp.Header)
 	for k, vv := range resp.Header {
-		if _, skip := hopByHopHeaders[k]; skip {
+		// The gateway sets Content-Length from the final response body.
+		if strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+
+		if isHopByHopHeader(k, options) {
 			continue
 		}
 
@@ -559,65 +528,6 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
-// extractClientIP resolves the real client IP following the chain:
-// X-Forwarded-For → X-Real-IP → RemoteAddr.
-func extractClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
-	peer := remoteIP(r)
-
-	if peer == nil || !ipInNets(peer, trustedProxies) {
-		return peerString(r, peer)
-	}
-
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff != "" {
-		parts := strings.Split(xff, ",")
-
-		for i := len(parts) - 1; i >= 0; i-- {
-			ip := net.ParseIP(strings.TrimSpace(parts[i]))
-			if ip == nil {
-				break
-			}
-
-			if !ipInNets(ip, trustedProxies) {
-				return ip.String()
-			}
-		}
-	}
-
-	if xrip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); xrip != nil {
-		return xrip.String()
-	}
-
-	return peerString(r, peer)
-}
-
-func remoteIP(r *http.Request) net.IP {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-
-	return net.ParseIP(host)
-}
-
-func peerString(r *http.Request, peer net.IP) string {
-	if peer != nil {
-		return peer.String()
-	}
-
-	return r.RemoteAddr
-}
-
-func ipInNets(ip net.IP, nets []*net.IPNet) bool {
-	for _, n := range nets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-
-	return false
-}
-
 func getOrCreateRequestID(r *http.Request) string {
 	if id := r.Header.Get("X-Request-ID"); id != "" {
 		return id
@@ -629,44 +539,6 @@ func getOrCreateRequestID(r *http.Request) string {
 	}
 
 	return id.String()
-}
-
-func computeFingerprint(r *http.Request, flowPath string) string {
-	var b strings.Builder
-
-	b.WriteString(r.Method)
-	b.WriteByte('|')
-	b.WriteString(flowPath)
-	b.WriteByte('|')
-
-	headers := make([]string, 0, len(r.Header))
-	for name := range r.Header {
-		if _, skip := fingerprintIgnoredHeaders[name]; skip {
-			continue
-		}
-
-		headers = append(headers, name)
-	}
-
-	sort.Strings(headers)
-	b.WriteString(strings.Join(headers, ","))
-	b.WriteByte('|')
-
-	if r.URL.RawQuery != "" {
-		qs := r.URL.Query()
-
-		queries := make([]string, 0, len(qs))
-		for name := range qs {
-			queries = append(queries, name)
-		}
-
-		sort.Strings(queries)
-		b.WriteString(strings.Join(queries, ","))
-	}
-
-	sum := sha256.Sum256([]byte(b.String()))
-
-	return hex.EncodeToString(sum[:8])
 }
 
 const (

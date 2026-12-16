@@ -33,9 +33,9 @@ func TestStreaming(t *testing.T) {
 		// strips hop-by-hop headers too rather than assuming it does.
 		{
 			name: "hop-by-hop stripped on the streaming path, ordinary header kept",
-			path: "/users/1/events?events=1&resp_header=TE:trailers&resp_header=X-Custom:kept",
+			path: "/users/1/events?events=1&resp_header=TE:trailers&resp_header=Connection:x-local&resp_header=X-Local:local&resp_header=X-Custom:kept",
 			want: expect{
-				header: h{"TE": absent, "X-Custom": "kept"},
+				header: h{"Connection": absent, "TE": absent, "X-Local": absent, "X-Custom": "kept"},
 			},
 		},
 	})

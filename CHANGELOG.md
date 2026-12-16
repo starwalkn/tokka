@@ -7,6 +7,16 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.0]
+
+### Changed
+
+- **Configuration compatibility:** `forward_headers` rejects explicitly named hop-by-hop headers, regardless of case. The error identifies the upstream and header. Remove entries such as `Upgrade`, `TE`, or `Transfer-Encoding` before upgrading. Wildcards and prefix patterns remain valid and use the same runtime filter.
+
+### Fixed
+
+- Strip hop-by-hop headers and fields named in `Connection` in both directions, including streaming flows. For fan-out, filter each upstream response before merging headers. Handle `Content-Length` separately using the body sent on each connection.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

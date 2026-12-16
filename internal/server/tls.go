@@ -13,11 +13,6 @@ func buildTLSConfig(cfg aastro.ServerTLSConfig, http2 string, reg *tlsutil.Regis
 		return nil, nil //nolint:nilnil // its ok here
 	}
 
-	minVer, err := tlsutil.ParseVersion(cfg.MinVersion)
-	if err != nil {
-		return nil, err
-	}
-
 	clientAuth, err := tlsutil.ParseClientAuth(cfg.ClientAuth)
 	if err != nil {
 		return nil, err
@@ -31,7 +26,7 @@ func buildTLSConfig(cfg aastro.ServerTLSConfig, http2 string, reg *tlsutil.Regis
 		CertFile:     cfg.CertFile,
 		CAFile:       cfg.ClientCAFile,
 		KeyFile:      cfg.KeyFile,
-		MinVersion:   minVer,
+		MinVersion:   tlsutil.Version(cfg.MinVersion),
 		ClientAuth:   clientAuth,
 		DisableHTTP2: http2 == "off",
 	})

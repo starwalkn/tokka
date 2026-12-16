@@ -368,12 +368,15 @@ func descriptionNotes(f aastro.FlowConfig) []string {
 	}
 
 	if wildcardHeaders {
-		notes = append(notes, "All request headers are forwarded to at least one upstream (`forward_headers: \"*\"`).")
+		notes = append(notes, "All eligible request headers are forwarded to at least one upstream (`forward_headers: \"*\"`).")
 	}
 
 	if len(headerPrefixes) > 0 {
 		sort.Strings(headerPrefixes)
 		notes = append(notes, fmt.Sprintf("Headers matching prefix pattern(s) %s are forwarded.", strings.Join(headerPrefixes, ", ")))
+	}
+	if wildcardHeaders || len(headerPrefixes) > 0 {
+		notes = append(notes, "Hop-by-hop headers and fields listed in `Connection` are filtered out.")
 	}
 
 	return notes

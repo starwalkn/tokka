@@ -42,14 +42,21 @@ func TestBuilder_NewRouter(t *testing.T) {
 			Routing: RoutingConfig{
 				Flows: []FlowConfig{{
 					Path:      "/bad",
-					Streaming: true,
+					Method:    http.MethodGet,
 					Upstreams: []UpstreamConfig{newTestUpstreamConfig("7001"), newTestUpstreamConfig("7002")},
+					Aggregation: &AggregationConfig{
+						Strategy: strategyMerge.String(),
+						OnConflict: &OnConflictConfig{
+							Policy:   conflictPolicyPrefer.String(),
+							Upstream: "non-existent",
+						},
+					},
 				}},
 			},
 		}
 
 		_, err := NewRouter(context.Background(), cfg, zap.NewNop())
-		assert.ErrorContains(t, err, "compile flow")
+		require.ErrorContains(t, err, `compile flow "/bad": init aggregation: preferred upstream for on_conflict policy does not exist`)
 	})
 }
 
@@ -100,44 +107,6 @@ func TestBuilder_ParseTrustedProxies(t *testing.T) {
 }
 
 func TestBuilder_CompileFlow(t *testing.T) {
-	t.Run("rejects streaming flows with multiple upstreams", func(t *testing.T) {
-		cfg := FlowConfig{
-			Path:      "/builder/test",
-			Method:    http.MethodGet,
-			Streaming: true,
-			Upstreams: []UpstreamConfig{
-				newTestUpstreamConfig("7001"),
-				newTestUpstreamConfig("7002"),
-			},
-		}
-
-		f, err := compileFlow(cfg, nil, nil, tlsutil.NewRegistry(), zap.NewNop())
-		require.Error(t, err)
-		assert.Zero(t, f)
-		assert.ErrorContains(t, err, "must have exactly one upstream")
-	})
-
-	t.Run("propagates aggregation initialization errors", func(t *testing.T) {
-		cfg := FlowConfig{
-			Path:      "/builder/test",
-			Method:    http.MethodGet,
-			Streaming: false,
-			Upstreams: []UpstreamConfig{
-				newTestUpstreamConfig("7001"),
-				newTestUpstreamConfig("7002"),
-			},
-			Aggregation: &AggregationConfig{
-				BestEffort: false,
-				Strategy:   "unknown",
-			},
-		}
-
-		f, err := compileFlow(cfg, nil, nil, tlsutil.NewRegistry(), zap.NewNop())
-		require.Error(t, err)
-		assert.Zero(t, f)
-		assert.ErrorContains(t, err, "init aggregation")
-	})
-
 	t.Run("compiles a streaming flow", func(t *testing.T) {
 		cfg := FlowConfig{
 			Path:      "/builder/test",
@@ -183,34 +152,6 @@ func TestBuilder_CompileFlow(t *testing.T) {
 }
 
 func TestBuilder_InitAggregation(t *testing.T) {
-	t.Run("fails on unknown strategy", func(t *testing.T) {
-		cfg := AggregationConfig{
-			BestEffort: false,
-			Strategy:   "unknown",
-			OnConflict: nil,
-		}
-
-		agg, err := initAggregation(cfg, nil)
-		require.Error(t, err)
-		assert.Zero(t, agg)
-		assert.ErrorContains(t, err, "unknown aggregation strategy")
-	})
-
-	t.Run("with merge strategy fails on unknown conflict policy", func(t *testing.T) {
-		cfg := AggregationConfig{
-			BestEffort: true,
-			Strategy:   strategyMerge.String(),
-			OnConflict: &OnConflictConfig{
-				Policy: "unknown",
-			},
-		}
-
-		agg, err := initAggregation(cfg, nil)
-		require.Error(t, err)
-		assert.Zero(t, agg)
-		assert.ErrorContains(t, err, "unknown aggregation conflict policy")
-	})
-
 	t.Run("applies default conflict policy for non-merge strategies", func(t *testing.T) {
 		cfg := AggregationConfig{
 			BestEffort: false,

@@ -41,6 +41,7 @@ type RouterBundle struct {
 	PromRegistry   *prometheus.Registry // nil unless metrics.exporter == "prometheus"
 }
 
+// NewRouter builds a router from configuration checked by ValidateConfig.
 func NewRouter(ctx context.Context, cfgSet RoutingConfigSet, log *zap.Logger) (RouterBundle, error) {
 	tracing.InstallPropagator() // Sets the propagator even if tracing is disabled
 
@@ -147,25 +148,21 @@ func initMetrics(ctx context.Context, cfg MetricsConfig, res *resource.Resource)
 		return otelcommon.NewNopProvider(), nil, nil
 	}
 
-	switch cfg.Exporter {
-	case "prometheus":
+	if cfg.Exporter == "prometheus" {
 		provider, reg, err := metric.NewOtelPrometheus(res)
 		if err != nil {
 			return nil, nil, fmt.Errorf("init prometheus metrics: %w", err)
 		}
 
 		return provider, reg, nil
-
-	case "otlp":
-		provider, err := metric.NewOtelOTLP(ctx, cfg.OTLP.Endpoint, cfg.OTLP.Insecure, cfg.OTLP.Interval, res)
-		if err != nil {
-			return nil, nil, fmt.Errorf("init otlp metrics: %w", err)
-		}
-
-		return provider, nil, nil
-	default:
-		return nil, nil, fmt.Errorf("unsupported metrics exporter: %q", cfg.Exporter)
 	}
+
+	provider, err := metric.NewOtelOTLP(ctx, cfg.OTLP.Endpoint, cfg.OTLP.Insecure, cfg.OTLP.Interval, res)
+	if err != nil {
+		return nil, nil, fmt.Errorf("init otlp metrics: %w", err)
+	}
+
+	return provider, nil, nil
 }
 
 func initTracing(ctx context.Context, cfg TracingConfig, res *resource.Resource) (otelcommon.Provider, error) {
@@ -173,24 +170,19 @@ func initTracing(ctx context.Context, cfg TracingConfig, res *resource.Resource)
 		return otelcommon.NewNopProvider(), nil
 	}
 
-	switch cfg.Exporter {
-	case "otlp":
-		tracerProvider, err := tracing.NewOtelOTLP(
-			ctx,
-			cfg.OTLP.Endpoint,
-			cfg.OTLP.Insecure,
-			cfg.OTLP.Interval,
-			cfg.SamplingRatio,
-			res,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("init otlp tracing: %w", err)
-		}
-
-		return tracerProvider, nil
-	default:
-		return nil, fmt.Errorf("unsupported tracing exporter: %q", cfg.Exporter)
+	tracerProvider, err := tracing.NewOtelOTLP(
+		ctx,
+		cfg.OTLP.Endpoint,
+		cfg.OTLP.Insecure,
+		cfg.OTLP.Interval,
+		cfg.SamplingRatio,
+		res,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("init otlp tracing: %w", err)
 	}
+
+	return tracerProvider, nil
 }
 
 func initRateLimiter(cfg RateLimiterConfig) (*ratelimit.RateLimit, error) {
@@ -227,19 +219,12 @@ func compileFlow(cfg FlowConfig, trustedProxies []*net.IPNet, metrics *metric.Me
 		return flow{}, fmt.Errorf("init upstreams: %w", err)
 	}
 
-	if cfg.Streaming && len(upstreams) != 1 {
-		return flow{}, fmt.Errorf(
-			"streaming flow '%s' must have exactly one upstream, got %d",
-			cfg.Path, len(upstreams),
-		)
-	}
-
 	// Aggregation only applies when the aggregator is actually reached: a flow
 	// with exactly one upstream is proxied directly (see Router.dispatch) and
 	// never sees it, streaming or not.
 	var aggregationParams aggregation
 
-	if !cfg.Streaming && len(upstreams) > 1 {
+	if len(upstreams) > 1 {
 		var initErr error
 
 		aggregationParams, initErr = initAggregation(*cfg.Aggregation, upstreams)
@@ -275,34 +260,19 @@ func compileFlow(cfg FlowConfig, trustedProxies []*net.IPNet, metrics *metric.Me
 }
 
 func initAggregation(cfg AggregationConfig, upstreams []upstream) (aggregation, error) {
-	strategy, err := compileStrategy(cfg.Strategy)
-	if err != nil {
-		return aggregation{}, err
-	}
-
 	agg := aggregation{
 		bestEffort:        cfg.BestEffort,
-		strategy:          strategy,
+		strategy:          aggregationStrategy(cfg.Strategy),
 		conflictPolicy:    conflictPolicyOverwrite, // default, value used only for merge strategy
 		preferredUpstream: -1,                      // default, value used only for merge strategy
 	}
 
-	if strategy != strategyMerge {
+	if agg.strategy != strategyMerge {
 		return agg, nil
 	}
 
-	conflict, err := compileConflictPolicy(cfg.OnConflict.Policy)
-	if err != nil {
-		return aggregation{}, err
-	}
-
-	agg.conflictPolicy = conflict
-
-	if conflict == conflictPolicyPrefer {
-		if cfg.OnConflict.Upstream == "" {
-			return aggregation{}, errors.New("no upstream specified for on_conflict prefer policy")
-		}
-
+	agg.conflictPolicy = conflictPolicy(cfg.OnConflict.Policy)
+	if agg.conflictPolicy == conflictPolicyPrefer {
 		idx, found := searchUpstream(cfg.OnConflict.Upstream, upstreams)
 		if !found {
 			return aggregation{}, errors.New("preferred upstream for on_conflict policy does not exist")
@@ -322,34 +292,6 @@ func searchUpstream(name string, upstreams []upstream) (int, bool) {
 	}
 
 	return -1, false
-}
-
-func compileStrategy(s string) (aggregationStrategy, error) {
-	switch s {
-	case "array":
-		return strategyArray, nil
-	case "merge":
-		return strategyMerge, nil
-	case "namespace":
-		return strategyNamespace, nil
-	default:
-		return 0, fmt.Errorf("unknown aggregation strategy: %q", s)
-	}
-}
-
-func compileConflictPolicy(p string) (conflictPolicy, error) {
-	switch p {
-	case "overwrite":
-		return conflictPolicyOverwrite, nil
-	case "error":
-		return conflictPolicyError, nil
-	case "first":
-		return conflictPolicyFirst, nil
-	case "prefer":
-		return conflictPolicyPrefer, nil
-	default:
-		return 0, fmt.Errorf("unknown aggregation conflict policy: %q", p)
-	}
 }
 
 func initUpstreams(cfgs []UpstreamConfig, trustedProxies []*net.IPNet, metrics *metric.Metrics, tlsRegistry *tlsutil.Registry, log *zap.Logger) ([]upstream, error) {
@@ -496,17 +438,12 @@ func buildUpstreamTLSConfig(cfg TLSConfig, http2 string, reg *tlsutil.Registry) 
 		return nil, nil //nolint:nilnil // its ok here
 	}
 
-	minVer, err := tlsutil.ParseVersion(cfg.MinVersion)
-	if err != nil {
-		return nil, err
-	}
-
 	reloader, err := tlsutil.NewReloader(tlsutil.ReloaderConfig{
 		CertFile:           cfg.CertFile,
 		CAFile:             cfg.CAFile,
 		KeyFile:            cfg.KeyFile,
 		ServerName:         cfg.ServerName,
-		MinVersion:         minVer,
+		MinVersion:         tlsutil.Version(cfg.MinVersion),
 		InsecureSkipVerify: cfg.InsecureSkipVerify,
 		DisableHTTP2:       http2 == "off",
 	})

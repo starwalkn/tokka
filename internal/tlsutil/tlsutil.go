@@ -7,15 +7,13 @@ import (
 	"os"
 )
 
-func ParseVersion(s string) (uint16, error) {
-	switch s {
-	case "", "1.2":
-		return tls.VersionTLS12, nil
-	case "1.3":
-		return tls.VersionTLS13, nil
-	default:
-		return 0, fmt.Errorf("unsupported tls min_version: %q (allowed: 1.2, 1.3)", s)
+// Version converts a validated min_version to the constant used by crypto/tls.
+func Version(s string) uint16 {
+	if s == "1.3" {
+		return tls.VersionTLS13
 	}
+
+	return tls.VersionTLS12
 }
 
 func ParseClientAuth(s string) (tls.ClientAuthType, error) {

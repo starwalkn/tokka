@@ -25,6 +25,31 @@ func TestHTTPUpstream_ResolveHeaders(t *testing.T) {
 		return newTestUpstream("", withTrustedProxies(mustParseCIDR("10.0.0.0/8")))
 	}
 
+	t.Run("filters connection fields before forwarding headers", func(t *testing.T) {
+		for _, patterns := range [][]string{{"*"}, {"X-*", "Te"}, {"X-Keep", "X-First", "X-Second", "Te"}} {
+			orig := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+			orig.Header = http.Header{
+				"Connection":   {"x-FiRsT, Content-Type", "x-second"},
+				"Content-Type": {"text/plain"},
+				"Te":           {"trailers"},
+				"X-First":      {"local"},
+				"X-Second":     {"local"},
+				"X-Keep":       {"forwarded"},
+			}
+			target := httptest.NewRequest(http.MethodGet, "http://upstream.example/", nil)
+			up := &httpUpstream{cfg: upstreamConfig{forwardHeaders: patterns}}
+
+			up.resolveHeaders(target, orig, zap.NewNop())
+
+			assert.Equal(t, "forwarded", target.Header.Get("X-Keep"))
+			for _, name := range []string{"Connection", "Content-Type", "Te", "X-First", "X-Second"} {
+				assert.NotContains(t, target.Header, name, "forward_headers: %v", patterns)
+			}
+			assert.Len(t, orig.Header.Values("Connection"), 2)
+			assert.Equal(t, "local", orig.Header.Get("X-First"))
+		}
+	})
+
 	t.Run("when proxy is untrusted", func(t *testing.T) {
 		t.Run("sets X-Forwarded headers from RemoteAddr for HTTP", func(t *testing.T) {
 			up := newTrustedProxyUpstream()
@@ -213,18 +238,22 @@ func TestHTTPUpstream_FilterHeaders(t *testing.T) {
 		assert.Equal(t, "ok", result.Get("X-Forward"))
 	})
 
-	t.Run("clones all headers when blacklist is empty", func(t *testing.T) {
+	t.Run("filters connection fields with an empty blacklist", func(t *testing.T) {
 		up := &httpUpstream{cfg: upstreamConfig{policy: upstreamPolicy{}}}
 
 		headers := http.Header{
-			"X-One": []string{"1"},
-			"X-Two": []string{"2"},
+			"connection":     {" x-One , "},
+			"X-One":          {"1"},
+			"X-Two":          {"2"},
+			"Content-Length": {"2"},
 		}
 
 		result := up.filterHeaders(headers)
 
-		assert.Equal(t, "1", result.Get("X-One"))
+		assert.NotContains(t, result, "connection")
+		assert.NotContains(t, result, "X-One")
 		assert.Equal(t, "2", result.Get("X-Two"))
+		assert.Equal(t, "2", result.Get("Content-Length"))
 	})
 }
 

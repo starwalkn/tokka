@@ -346,6 +346,10 @@ func validateFlows(cfg Config) error {
 			if err := validateUpstreamParams(u, flowParams, f.Path); err != nil {
 				return err
 			}
+
+			if err := validateForwardHeaders(u); err != nil {
+				return err
+			}
 		}
 
 		if f.Streaming && len(f.Upstreams) > 1 {
@@ -358,6 +362,16 @@ func validateFlows(cfg Config) error {
 
 		if f.RequestBody.MemoryLimit > 0 && f.RequestBody.MemoryLimit >= f.RequestBody.MaxSize {
 			return fmt.Errorf("flow %q: request_body.memory_limit must be lower than request_body.max_size", f.Path)
+		}
+	}
+
+	return nil
+}
+
+func validateForwardHeaders(u UpstreamConfig) error {
+	for _, name := range u.ForwardHeaders {
+		if isHopByHopHeader(name, nil) {
+			return fmt.Errorf("upstream %q: forward_headers cannot explicitly include hop-by-hop header %q", u.Name, name)
 		}
 	}
 
