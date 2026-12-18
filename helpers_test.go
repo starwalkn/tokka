@@ -203,17 +203,6 @@ func withPath(path string) func(*httpUpstream) {
 	return func(u *httpUpstream) { u.cfg.path = path }
 }
 
-func withHosts(hosts ...string) func(*httpUpstream) {
-	return func(u *httpUpstream) { u.cfg.hosts = hosts }
-}
-
-func withLBMode(mode lbMode, hostCount int) func(*httpUpstream) {
-	return func(u *httpUpstream) {
-		u.cfg.lbMode = mode
-		u.state.activeConnections = make([]int64, hostCount)
-	}
-}
-
 func withCircuitBreaker(cb *circuitbreaker.CircuitBreaker) func(*httpUpstream) {
 	return func(u *httpUpstream) { u.circuitBreaker = cb }
 }

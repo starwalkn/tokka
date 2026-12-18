@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/capricont/aastro/internal/circuitbreaker"
 )
@@ -397,6 +398,20 @@ func TestScatter_CircuitBreaker(t *testing.T) {
 }
 
 func TestScatter_LoadBalancing(t *testing.T) {
+	buildFlow := func(t *testing.T, mode lbMode, hosts ...string) *flow {
+		t.Helper()
+
+		cfg := DefaultUpstreamConfig()
+		cfg.Name = "backend"
+		cfg.Hosts = hosts
+		cfg.Policy.LoadBalancingConfig.Mode = string(mode)
+
+		u, err := buildUpstream(cfg, nil, testMetrics, nil, zap.NewNop())
+		require.NoError(t, err)
+
+		return newTestFlow([]upstream{u})
+	}
+
 	t.Run("distributes round-robin evenly across hosts", func(t *testing.T) {
 		var callsA, callsB atomic.Int32
 
@@ -410,12 +425,7 @@ func TestScatter_LoadBalancing(t *testing.T) {
 		}))
 		defer serverB.Close()
 
-		f := newTestFlow([]upstream{
-			newTestUpstream("",
-				withHosts(serverA.URL, serverB.URL),
-				withLBMode(lbModeRoundRobin, 2),
-			),
-		})
+		f := buildFlow(t, lbModeRoundRobin, serverA.URL, serverB.URL)
 
 		d := newTestScatter()
 		for range 4 {
@@ -426,39 +436,53 @@ func TestScatter_LoadBalancing(t *testing.T) {
 		assert.Equal(t, int32(2), callsB.Load())
 	})
 
-	t.Run("least-connections sends more traffic to faster host", func(t *testing.T) {
+	t.Run("least-connections uses the idle host and releases the active count on completion", func(t *testing.T) {
 		var callsA, callsB atomic.Int32
 
+		started := make(chan struct{})
+		release := make(chan struct{})
+		finishFirst := sync.OnceFunc(func() { close(release) })
+
 		serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			callsA.Add(1)
-			time.Sleep(100 * time.Millisecond)
+			if callsA.Add(1) == 1 {
+				close(started)
+				<-release
+			}
 		}))
 		defer serverA.Close()
+		defer finishFirst()
 
 		serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			callsB.Add(1)
 		}))
 		defer serverB.Close()
 
-		f := newTestFlow([]upstream{
-			newTestUpstream("",
-				withHosts(serverA.URL, serverB.URL),
-				withLBMode(lbModeLeastConns, 2),
-			),
-		})
+		f := buildFlow(t, lbModeLeastConns, serverA.URL, serverB.URL)
 
 		d := newTestScatter()
-		var wg sync.WaitGroup
-		for range 10 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				d.scatter(f, httptest.NewRequest(http.MethodGet, "/", nil))
-			}()
-			time.Sleep(20 * time.Millisecond)
-		}
-		wg.Wait()
+		firstResult := make(chan []upstreamResponse, 1)
+		go func() {
+			firstResult <- d.scatter(f, httptest.NewRequest(http.MethodGet, "/", nil))
+		}()
 
-		assert.Greater(t, callsB.Load(), callsA.Load())
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("first request did not reach host A")
+		}
+
+		second := d.scatter(f, httptest.NewRequest(http.MethodGet, "/", nil))
+		require.Len(t, second, 1)
+		require.Nil(t, second[0].err)
+		assert.Equal(t, int32(1), callsB.Load())
+
+		finishFirst()
+		first := <-firstResult
+		require.Len(t, first, 1)
+		require.Nil(t, first[0].err)
+
+		d.scatter(f, httptest.NewRequest(http.MethodGet, "/", nil))
+		assert.Equal(t, int32(2), callsA.Load())
+		assert.Equal(t, int32(1), callsB.Load())
 	})
 }

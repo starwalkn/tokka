@@ -12,6 +12,9 @@ type upstreamPolicy struct {
 
 	// On-failure behaviour
 	retry retryPolicy
+
+	// Load balancing
+	lbMode lbMode
 }
 
 // retryPolicy specifies retry behavior for an upstream, including max retries, which statuses trigger retries,

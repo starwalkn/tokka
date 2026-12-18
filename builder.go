@@ -364,7 +364,6 @@ func buildUpstreamConfig(cfg UpstreamConfig, trustedProxies []*net.IPNet) upstre
 		forwardQueries: cfg.ForwardQueries,
 		forwardParams:  cfg.ForwardParams,
 		trustedProxies: trustedProxies,
-		lbMode:         lbMode(cfg.Policy.LoadBalancingConfig.Mode),
 		policy:         buildUpstreamPolicy(cfg.Policy),
 	}
 }
@@ -394,6 +393,7 @@ func buildUpstreamPolicy(cfg PolicyConfig) upstreamPolicy {
 			retryOnStatuses: cfg.RetryConfig.RetryOnStatuses,
 			backoffDelay:    cfg.RetryConfig.BackoffDelay,
 		},
+		lbMode: lbMode(cfg.LoadBalancingConfig.Mode),
 	}
 }
 

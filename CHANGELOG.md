@@ -13,10 +13,12 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 - **Response compatibility:** Best-effort fan-out now returns `200 OK` with `Result-Partial: ?1` on partial success. Update clients that check for `206` or read `X-Partial-Errors`. The response body keeps its existing shape, and error codes are recorded in logs and traces.
 - **Configuration compatibility:** `forward_headers` rejects explicitly named hop-by-hop headers, regardless of case. The error identifies the upstream and header. Remove entries such as `Upgrade`, `TE`, or `Transfer-Encoding` before upgrading. Wildcards and prefix patterns remain valid and use the same runtime filter.
+- For requests from trusted proxies, client IP resolution now checks `Forwarded` (RFC 7239) first, then `X-Forwarded-For`, `X-Real-IP`, and the socket peer address (`RemoteAddr`).
 
 ### Fixed
 
 - Strip hop-by-hop headers and fields named in `Connection` in both directions, including streaming flows. For fan-out, filter each upstream response before merging headers. Handle `Content-Length` separately using the body sent on each connection.
+- Preserve `X-Forwarded-Proto: https` when a trusted reverse proxy terminates TLS and connects to Aastro over HTTP. Aastro checks the immediate peer against `trusted_proxies` and appends that peer's address to an existing `X-Forwarded-For` chain.
 
 ## [0.13.0] - 2026-12-16
 

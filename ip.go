@@ -7,15 +7,26 @@ import (
 )
 
 // extractClientIP resolves the real client IP following the chain:
-// X-Forwarded-For → X-Real-IP → RemoteAddr.
+// Forwarded → X-Forwarded-For → X-Real-IP → RemoteAddr.
 func extractClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
 	peer := remoteIP(r)
 
+	// The peer is the value derived from RemoteAddr.
+	// If this peer does not fall within the permitted range
+	// of trusted_proxies, we cannot trust its "Forwarded",
+	// "X-Forwarded-For", or "X-Real-IP" headers;
+	// therefore, we treat the "RemoteAddr" as the client's IP address.
 	if peer == nil || !ipInNets(peer, trustedProxies) {
 		return peerString(r, peer)
 	}
 
 	options := connectionOptions(r.Header)
+	if !isHopByHopHeader("Forwarded", options) {
+		if ip := forwardedClientIP(r.Header.Values("Forwarded"), trustedProxies); ip != nil {
+			return ip.String()
+		}
+	}
+
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" && !isHopByHopHeader("X-Forwarded-For", options) {
 		parts := strings.Split(xff, ",")
 

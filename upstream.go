@@ -65,7 +65,6 @@ type upstreamConfig struct {
 	forwardParams  []string
 	trustedProxies []*net.IPNet
 
-	lbMode lbMode
 	policy upstreamPolicy
 }
 
@@ -248,7 +247,7 @@ func (u *httpUpstream) doCall(ctx context.Context, original *http.Request, origi
 
 	selectedHost := u.selectHost(log)
 
-	if u.cfg.lbMode == lbModeLeastConns {
+	if u.cfg.policy.lbMode == lbModeLeastConns {
 		atomic.AddInt64(&u.state.activeConnections[selectedHost], 1)
 		defer atomic.AddInt64(&u.state.activeConnections[selectedHost], -1)
 	}
@@ -455,7 +454,7 @@ func (u *httpUpstream) selectHost(log *zap.Logger) int64 {
 
 	var selected int64
 
-	switch u.cfg.lbMode {
+	switch u.cfg.policy.lbMode {
 	case lbModeRoundRobin:
 		idx := atomic.AddUint64(&u.state.currentHostIdx, 1)
 
@@ -548,8 +547,7 @@ func (u *httpUpstream) resolveHeaders(target, original *http.Request, log *zap.L
 		clientIP = extractClientIP(original, u.cfg.trustedProxies)
 	}
 
-	parsedClientIP := net.ParseIP(clientIP)
-	if parsedClientIP == nil {
+	if net.ParseIP(clientIP) == nil {
 		log.Warn("cannot parse client IP, skipping forward headers", zap.String("client_ip", clientIP))
 		return
 	}
@@ -562,10 +560,11 @@ func (u *httpUpstream) resolveHeaders(target, original *http.Request, log *zap.L
 		proto = "https"
 	}
 
-	if !u.isTrustedProxy(parsedClientIP) {
+	peer := remoteIP(original)
+	if !ipInNets(peer, u.cfg.trustedProxies) {
 		u.setUntrustedForwardingHeaders(original, target, clientIP, proto, port)
 	} else {
-		u.appendTrustedForwardingHeaders(headers, target, u.effectiveHost(original), clientIP, proto, port)
+		u.appendTrustedForwardingHeaders(headers, target, u.effectiveHost(original), clientIP, peer.String(), proto, port)
 	}
 }
 
@@ -589,9 +588,9 @@ func (u *httpUpstream) setUntrustedForwardingHeaders(original, target *http.Requ
 	target.Header.Set("Forwarded", fmt.Sprintf("for=%s; proto=%s; host=%s", clientIP, proto, host))
 }
 
-func (u *httpUpstream) appendTrustedForwardingHeaders(headers http.Header, target *http.Request, host, clientIP, proto, port string) {
+func (u *httpUpstream) appendTrustedForwardingHeaders(headers http.Header, target *http.Request, host, clientIP, peerIP, proto, port string) {
 	if xff := headers.Get("X-Forwarded-For"); xff != "" {
-		target.Header.Set("X-Forwarded-For", xff+", "+clientIP)
+		target.Header.Set("X-Forwarded-For", xff+", "+peerIP)
 	} else {
 		target.Header.Set("X-Forwarded-For", clientIP)
 	}
@@ -612,22 +611,13 @@ func (u *httpUpstream) appendTrustedForwardingHeaders(headers http.Header, targe
 		target.Header.Set("X-Forwarded-Port", port)
 	}
 
-	hop := fmt.Sprintf("for=%s; proto=%s; host=%s", clientIP, proto, host)
 	if fwd := headers.Get("Forwarded"); fwd != "" {
+		hop := fmt.Sprintf("for=%s; proto=%s; host=%s", peerIP, proto, host)
 		target.Header.Set("Forwarded", fwd+", "+hop)
-	} else {
-		target.Header.Set("Forwarded", hop)
-	}
-}
-
-func (u *httpUpstream) isTrustedProxy(ip net.IP) bool {
-	for _, cidr := range u.cfg.trustedProxies {
-		if cidr.Contains(ip) {
-			return true
-		}
+		return
 	}
 
-	return false
+	target.Header.Set("Forwarded", fmt.Sprintf("for=%s; proto=%s; host=%s", clientIP, proto, host))
 }
 
 func (u *httpUpstream) resolvePort(host string, isTLS bool) string {

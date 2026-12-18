@@ -1,6 +1,6 @@
 services:
   aastro:
-    image: capricont/aastro:0.12.0
+    image: capricont/aastro:0.13.0
     ports:
       - "127.0.0.1:7805:7805"
       - "127.0.0.1:7806:7806"

@@ -75,7 +75,8 @@ gateway:
   # ── Routing ──────────────────────────────────────────────────────────────
 
   routing:
-    # CIDR ranges whose X-Forwarded-* headers are appended to rather than overwritten.
+    # CIDR ranges of trusted proxies. For client IP resolution, Aastro checks
+    # Forwarded, X-Forwarded-For, X-Real-IP, then the socket address.
     # Leave empty if Aastro is your outermost edge.
     trusted_proxies:
       - 127.0.0.1/32

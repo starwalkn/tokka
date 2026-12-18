@@ -83,37 +83,40 @@ func TestHTTPUpstream_ResolveHeaders(t *testing.T) {
 			assert.Equal(t, "8443", target.Header.Get("X-Forwarded-Port"))
 		})
 
-		t.Run("ignores incoming X-Forwarded-For from spoofed clients", func(t *testing.T) {
+		t.Run("derives address and protocol for an untrusted peer", func(t *testing.T) {
 			up := newTrustedProxyUpstream()
 
 			orig := requestWithClientIP(http.MethodGet, "http://example.com/test", "1.2.3.4:12345", "1.2.3.4")
 			orig.Header.Set("X-Forwarded-For", "192.168.99.1")
+			orig.Header.Set("X-Forwarded-Proto", "https")
 			target, _ := http.NewRequest(orig.Method, orig.URL.String(), nil)
 
 			up.resolveHeaders(target, orig, zap.NewNop())
 
 			assert.Equal(t, "1.2.3.4", target.Header.Get("X-Forwarded-For"))
+			assert.Equal(t, "http", target.Header.Get("X-Forwarded-Proto"))
 		})
 	})
 
 	t.Run("when proxy is trusted", func(t *testing.T) {
-		t.Run("appends real client IP to existing X-Forwarded-For", func(t *testing.T) {
+		t.Run("preserves HTTPS from the trusted peer for a client outside the trusted CIDR", func(t *testing.T) {
 			up := newTrustedProxyUpstream()
 
-			orig := requestWithClientIP(http.MethodGet, "http://example.com/test", "10.0.1.5:12345", "10.0.1.5")
+			orig := requestWithClientIP(http.MethodGet, "http://example.com/test", "10.0.1.5:12345", "5.6.7.8")
 			orig.Header.Set("X-Forwarded-For", "5.6.7.8")
-			orig.Header.Set("X-Forwarded-Proto", "http")
+			orig.Header.Set("X-Forwarded-Proto", "https")
 			orig.Header.Set("X-Forwarded-Host", "example.com")
-			orig.Header.Set("X-Forwarded-Port", "80")
+			orig.Header.Set("X-Forwarded-Port", "443")
+			orig.Header.Set("Forwarded", "for=5.6.7.8; proto=https; host=example.com")
 			target, _ := http.NewRequest(orig.Method, orig.URL.String(), nil)
 
 			up.resolveHeaders(target, orig, zap.NewNop())
 
 			assert.Equal(t, "5.6.7.8, 10.0.1.5", target.Header.Get("X-Forwarded-For"))
-			assert.Equal(t, "http", target.Header.Get("X-Forwarded-Proto"))
+			assert.Equal(t, "https", target.Header.Get("X-Forwarded-Proto"))
 			assert.Equal(t, "example.com", target.Header.Get("X-Forwarded-Host"))
-			assert.Equal(t, "80", target.Header.Get("X-Forwarded-Port"))
-			assert.Equal(t, "for=10.0.1.5; proto=http; host=example.com", target.Header.Get("Forwarded"))
+			assert.Equal(t, "443", target.Header.Get("X-Forwarded-Port"))
+			assert.Equal(t, "for=5.6.7.8; proto=https; host=example.com, for=10.0.1.5; proto=https; host=example.com", target.Header.Get("Forwarded"))
 		})
 
 		t.Run("falls back to derived proto when incoming proto is invalid", func(t *testing.T) {
@@ -311,8 +314,10 @@ func TestHTTPUpstream_SelectHost(t *testing.T) {
 	t.Run("distributes evenly across hosts in round-robin mode", func(t *testing.T) {
 		up := &httpUpstream{
 			cfg: upstreamConfig{
-				hosts:  []string{"a", "b", "c"},
-				lbMode: lbModeRoundRobin,
+				hosts: []string{"a", "b", "c"},
+				policy: upstreamPolicy{
+					lbMode: lbModeRoundRobin,
+				},
 			},
 			metrics: testMetrics,
 			log:     zap.NewNop(),
@@ -331,8 +336,10 @@ func TestHTTPUpstream_SelectHost(t *testing.T) {
 	t.Run("prefers idle host in least-connections mode", func(t *testing.T) {
 		up := &httpUpstream{
 			cfg: upstreamConfig{
-				hosts:  []string{"busy", "idle"},
-				lbMode: lbModeLeastConns,
+				hosts: []string{"busy", "idle"},
+				policy: upstreamPolicy{
+					lbMode: lbModeLeastConns,
+				},
 			},
 			state: upstreamState{
 				activeConnections: []int64{5, 0},
